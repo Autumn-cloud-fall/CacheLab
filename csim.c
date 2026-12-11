@@ -58,8 +58,49 @@ static void usage(const char *prog)
  */
 static void access_cache(uint64_t addr)
 {
-    (void)addr;
-    (void)tick;
+    /* Set index is the s bits above the b offset bits; the tag is the rest.
+       s == 0 gives a mask of 0, and s + b == 64 leaves no tag bits. */
+    uint64_t set_mask = (s == 0) ? 0 : (((uint64_t)1 << s) - 1);
+    uint64_t set = (addr >> b) & set_mask;
+    uint64_t tag = (s + b >= 64) ? 0 : (addr >> (s + b));
+    line_t *lines = cache + (size_t)set * E;
+    int i, victim = -1, evicted = 0;
+
+    /* A valid line with the same tag is a hit; refresh its LRU stamp. */
+    for (i = 0; i < E; i++) {
+        if (lines[i].valid && lines[i].tag == tag) {
+            lines[i].last_used = ++tick;
+            hits++;
+            if (verbose)
+                printf(" hit");
+            return;
+        }
+    }
+
+    misses++;
+
+    /* Prefer an invalid line; only a full set needs a replacement. */
+    for (i = 0; i < E; i++) {
+        if (!lines[i].valid) {
+            victim = i;
+            break;
+        }
+    }
+    if (victim < 0) {
+        victim = 0;
+        for (i = 1; i < E; i++)
+            if (lines[i].last_used < lines[victim].last_used)
+                victim = i;
+        evicted = 1;
+        evictions++;
+    }
+
+    lines[victim].valid = 1;
+    lines[victim].tag = tag;
+    lines[victim].last_used = ++tick;
+
+    if (verbose)
+        printf(evicted ? " miss eviction" : " miss");
 }
 
 /* replay - run every data access in the trace through the cache */
